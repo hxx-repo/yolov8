@@ -1,0 +1,2 @@
+/home/xinxin/work/yolov8/input/bus.jpg
+/home/xinxin/work/yolov8/input/zidane.jpg
