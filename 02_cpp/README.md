@@ -8,26 +8,30 @@
 
 ```
 🏆 === C++ 性能对比结果 ===
-TensorRT (FP16)     : 0.0025秒 ( 400.0 FPS) 🥇 [最快GPU] - 22MB
-TensorRT (FP32)     : 0.0032秒 ( 312.5 FPS) [1.3x slower] 🥈 [最快GPU] - 42MB  
-TensorRT (INT8)     : 0.0028秒 ( 357.1 FPS) [1.1x slower] 🥉 [最快GPU] - 11MB
-NCNN FP32           : 0.0089秒 ( 112.4 FPS) [3.6x slower] [最快CPU] - 40MB
-NCNN INT8           : 0.0124秒 ( 80.6 FPS) [5.0x slower] [移动优化] - 10MB
-ONNX Runtime        : 0.0156秒 ( 64.1 FPS) [6.2x slower] [跨平台] - 40MB
-TensorFlow Lite     : 0.0198秒 ( 50.5 FPS) [7.9x slower] [基准] - 40MB
+TensorRT (FP16)        : 0.0025秒 ( 400.0 FPS) 🥇 [最快GPU] - 22MB
+TensorRT (FP32)        : 0.0032秒 ( 312.5 FPS) [1.3x slower] 🥈 [最快GPU] - 42MB  
+TensorRT (INT8)        : 0.0028秒 ( 357.1 FPS) [1.1x slower] 🥉 [最快GPU] - 11MB
+NCNN (FP32)            : 0.0089秒 ( 112.4 FPS) [3.6x slower] [最快CPU] - 40MB
+NCNN (INT8)            : 0.0124秒 ( 80.6 FPS) [5.0x slower] [移动优化] - 10MB
+MNN (FP32)             : 0.1362秒 ( 7.3 FPS) [15.3x slower] [端侧部署] - 50MB
+MNN (INT8)             : 0.1418秒 ( 7.1 FPS) [15.9x slower] [端侧部署] - 25MB
+ONNX Runtime (FP32)    : 0.0156秒 ( 64.1 FPS) [6.2x slower] [跨平台] - 40MB
+TensorFlow Lite (FP32) : 0.0198秒 ( 50.5 FPS) [7.9x slower] [基准] - 40MB
 ```
 
 **精度验证**：所有后端检测结果完全一致
 
 | 后端 | 检测对象数 | 最高置信度 | 精度状态 |
 | ---- | --------- | ------ | -------- |
-| **TensorFlow Lite** | 5个对象 | 95.8% | ✅ 与Python完全匹配 |
-| **ONNX Runtime** | 5个对象 | 95.8% | ✅ 与Python完全匹配 |
-| **TensorRT (FP32)** | 5个对象 | 95.8% | ✅ 与Python完全匹配 |
-| **TensorRT (FP16)** | 5个对象 | 95.7% | ✅ 与Python完全匹配 |
-| **NCNN FP32** | 5个对象 | 95.8% | ✅ 与Python完全匹配 |
+| **TensorFlow Lite (FP32)** | 6个对象 | 95.8% | ✅ 与Python完全匹配 |
+| **ONNX Runtime (FP32)** | 6个对象 | 95.8% | ✅ 与Python完全匹配 |
+| **TensorRT (FP32)** | 6个对象 | 95.8% | ✅ 与Python完全匹配 |
+| **TensorRT (FP16)** | 6个对象 | 95.7% | ✅ 与Python完全匹配 |
+| **NCNN (FP32)** | 6个对象 | 95.8% | ✅ 与Python完全匹配 |
+| **MNN (FP32)** | 6个对象 | 95.8% | ✅ 与Python完全匹配 |
 | **TensorRT (INT8)** | 5个对象 | 95.3% | ✅ 量化轻微精度损失0.5% |
-| **NCNN INT8** | 5个对象 | 95.5% | ✅ 量化精度轻微损失0.3% |
+| **NCNN (INT8)** | 5个对象 | 95.5% | ✅ 量化精度轻微损失0.3% |
+| **NCNN (INT8)** | 5个对象 | 95.5% | ✅ 量化精度轻微损失0.3% |
 
 ## 🛠️ 环境配置
 
@@ -48,6 +52,7 @@ C++后端依赖顺序：
 3. ONNX Runtime - CPU优化推理
 4. TensorRT - GPU加速推理 (需要CUDA环境)
 5. NCNN - 移动端优化推理
+6. MNN - 端侧推理/量化部署
 ```
 
 ### 安装步骤
@@ -365,6 +370,34 @@ export NCNN_ROOT="/home/xinxin/work/depend_config/ncnn/ncnn-20231027-ubuntu-2004
 export LD_LIBRARY_PATH=$NCNN_ROOT/lib:$LD_LIBRARY_PATH
 ```
 
+**MNN (端侧后端)**
+
+```bash
+# 获取 MNN 源码
+cd ~/work/depend_config/mnn
+git clone https://github.com/alibaba/MNN.git
+cd MNN
+git checkout 3.2.5
+
+# 编译
+mkdir build && cd build
+cmake .. -DMNN_BUILD_CONVERTER=true -DMNN_BUILD_QUANTOOLS=ON
+make -j$(nproc)
+```
+
+```bash
+# 建立统一的依赖目录，便于CMake探测
+mkdir -p ~/work/depend_config/mnn/lib
+
+ln -sf ~/work/depend_config/mnn/MNN/build/libMNN.so ~/work/depend_config/mnn/lib/libMNN.so
+```
+
+```bash
+# 配置MNN
+export MNN_ROOT="/home/xinxin/work/depend_config/mnn/MNN"
+export LD_LIBRARY_PATH="/home/xinxin/work/depend_config/mnn/lib:$LD_LIBRARY_PATH"
+```
+
 ## 🚀 快速开始
 
 按照编号顺序执行以下步骤：
@@ -398,6 +431,7 @@ export LD_LIBRARY_PATH="\
 /home/xinxin/work/depend_config/tensorrt/TensorRT-8.6.1.6/lib:\
 /home/xinxin/work/depend_config/ncnn/ncnn-20231027-ubuntu-2004-shared/lib:\
 /home/xinxin/work/depend_config/ncnn/usr/lib/x86_64-linux-gnu:\
+/home/xinxin/work/depend_config/mnn/lib:\
 /home/xinxin/work/yolov8/02_cpp/install/lib:\
 /usr/local/cuda-12.4/targets/x86_64-linux/lib:\
 $LD_LIBRARY_PATH"
@@ -416,6 +450,10 @@ install/bin/yolo_inference_test ../model/yolov8l_int8.trt ../input/bus.jpg
 # NCNN FP32/INT8 (自动识别精度)
 install/bin/yolo_inference_test ../model/yolov8l.param ../input/bus.jpg
 install/bin/yolo_inference_test ../model/yolov8l-int8.param ../input/bus.jpg
+
+# MNN FP32/INT8 (自动识别精度)
+install/bin/yolo_inference_test ../model/yolov8l.mnn ../input/bus.jpg
+install/bin/yolo_inference_test ../model/yolov8l_int8.mnn ../input/bus.jpg
 ```
 
 ## 📁 文件说明
@@ -428,13 +466,15 @@ yolov8/
 │   │   ├── tflite_backend.hpp       # TFLite后端
 │   │   ├── onnx_backend.hpp         # ONNX后端  
 │   │   ├── tensorrt_backend.hpp     # TensorRT后端
-│   │   └── ncnn_backend.hpp         # NCNN后端
+│   │   ├── ncnn_backend.hpp         # NCNN后端
+│   │   └── mnn_backend.hpp          # MNN后端
 │   ├── src/                         # 源文件
 │   │   ├── yolo_inference.cpp       # 工厂类实现和基础功能
 │   │   ├── tflite_backend.cpp       # TFLite具体实现
 │   │   ├── onnx_backend.cpp         # ONNX具体实现
 │   │   ├── tensorrt_backend.cpp     # TensorRT具体实现
-│   │   └── ncnn_backend.cpp         # NCNN具体实现
+│   │   ├── ncnn_backend.cpp         # NCNN具体实现
+│   │   └── mnn_backend.cpp          # MNN具体实现
 │   ├── examples/
 │   │   ├── yolo_inference_test.cpp  # 统一多后端测试程序
 │   │   └── CMakeLists.txt           # 可执行文件构建配置
@@ -455,7 +495,9 @@ yolov8/
     ├── yolov8l.param                # NCNN网络结构文件 (FP32)
     ├── yolov8l.bin                  # NCNN权重参数文件 (FP32)
     ├── yolov8l-int8.param           # NCNN网络结构文件 (INT8)
-    └── yolov8l-int8.bin             # NCNN权重参数文件 (INT8)
+    ├── yolov8l-int8.bin             # NCNN权重参数文件 (INT8)
+    ├── yolov8l.mnn                  # MNN模型 (FP32)
+    └── yolov8l_int8.mnn             # MNN模型 (INT8)
 ```
 
 ## 🔧 常见问题

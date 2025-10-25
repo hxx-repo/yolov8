@@ -11,6 +11,9 @@ import sys
 import time
 import glob
 import shutil
+import json
+import tempfile
+import subprocess
 from pathlib import Path
 import torch
 import torch.nn as nn
@@ -679,8 +682,166 @@ def quantize_ncnn_to_int8(ncnn_param_path, ncnn_bin_path, int8_param_path, int8_
         print(f"❌ 量化失败: {e}")
         return False
 
+def convert_onnx_to_mnn(onnx_path, mnn_path):
+    """
+    将ONNX模型转换为MNN格式
+    """
+    print(f"\n=== ONNX -> MNN 转换 ===")
+    print(f"输入文件: {onnx_path}")
+    print(f"输出文件: {mnn_path}")
+
+    if not os.path.exists(onnx_path):
+        print(f"❌ 错误: ONNX文件不存在: {onnx_path}")
+        return False
+
+    try:
+        cmd = [
+            'MNNConvert',
+            '-f', 'ONNX',
+            '--modelFile', onnx_path,
+            '--MNNModel', mnn_path,
+            '--bizCode', 'MNN'
+        ]
+        print("正在转换... (MNNConvert)")
+        start_time = time.time()
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        convert_time = time.time() - start_time
+
+        if result.returncode == 0 and os.path.exists(mnn_path):
+            file_size = os.path.getsize(mnn_path) / (1024 * 1024)
+            print(f"✅ MNN转换成功!")
+            print(f"   转换耗时: {convert_time:.2f}秒")
+            print(f"   模型大小: {file_size:.1f}MB")
+            return True
+
+        print("❌ 转换失败")
+        if result.stdout:
+            print(result.stdout)
+        if result.stderr:
+            print(result.stderr)
+        return False
+
+    except subprocess.TimeoutExpired:
+        print("❌ 转换超时")
+        return False
+    except FileNotFoundError:
+        print("❌ 错误: 未检测到MNNConvert工具")
+        return False
+    except Exception as e:
+        print(f"❌ 转换失败: {e}")
+        return False
+
+def quantize_mnn_to_int8(mnn_path, int8_mnn_path, calibration_dataset_path, img_size=640):
+    """
+    使用quantized.out对MNN模型进行INT8量化
+    """
+    print(f"\n=== MNN INT8 量化 ===")
+    print(f"输入模型: {mnn_path}")
+    print(f"输出模型: {int8_mnn_path}")
+    print(f"校准数据集: {calibration_dataset_path}")
+    print(f"图像大小: {img_size}x{img_size}")
+
+    if not os.path.exists(mnn_path):
+        print(f"❌ 错误: MNN模型不存在: {mnn_path}")
+        return False
+
+    image_paths = get_calibration_images(calibration_dataset_path, max_images=100)
+    if not image_paths:
+        print("❌ 错误: 未找到用于MNN量化的校准图像")
+        return False
+
+    print(f"📊 MNN量化将使用 {len(image_paths)} 张图片")
+
+    temp_dir = None
+    config_path = None
+
+    try:
+        temp_dir = tempfile.mkdtemp(prefix="mnn_calib_")
+        print("🔄 步骤1: 复制校准图片到临时目录")
+        for idx, img_path in enumerate(image_paths):
+            ext = os.path.splitext(img_path)[1].lower() or '.jpg'
+            target = os.path.join(temp_dir, f"image_{idx:04d}{ext}")
+            shutil.copy(img_path, target)
+
+        config = {
+            "format": "RGB",
+            "mean": [0.0, 0.0, 0.0],
+            "normal": [1.0 / 255.0, 1.0 / 255.0, 1.0 / 255.0],
+            "center_crop_h": 1.0,
+            "center_crop_w": 1.0,
+            "width": img_size,
+            "height": img_size,
+            "path": temp_dir,
+            "used_sample_num": len(image_paths),
+            "feature_quantize_method": "EMA",
+            "weight_quantize_method": "MAX_ABS",
+            "feature_clamp_value": 127,
+            "weight_clamp_value": 127,
+            "batch_size": min(16, len(image_paths)),
+            "quant_bits": 8,
+            "skip_quant_op_names": [],
+            "input_type": "image",
+            "debug": False
+        }
+
+        config_path = os.path.join(temp_dir, "imageInputConfig.json")
+        print(f"🔄 步骤2: 生成量化配置 ({config_path})")
+        with open(config_path, 'w', encoding='utf-8') as f:
+            json.dump(config, f, indent=4)
+
+        print("🔄 步骤3: 执行量化 (quantized.out)")
+        for tool in ['quantized.out', 'MNNQuantTool']:
+            cmd = [tool, mnn_path, int8_mnn_path, config_path]
+            try:
+                start = time.time()
+                result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+                quant_time = time.time() - start
+            except FileNotFoundError:
+                continue
+
+            if result.returncode != 0:
+                print("❌ 量化失败")
+                if result.stdout:
+                    print(result.stdout.strip())
+                if result.stderr:
+                    print(result.stderr.strip())
+                return False
+
+            if os.path.exists(int8_mnn_path):
+                file_size = os.path.getsize(int8_mnn_path) / (1024 * 1024)
+                original_size = os.path.getsize(mnn_path) / (1024 * 1024)
+                compression = (1 - file_size / original_size) * 100 if original_size > 0 else 0
+                print(f"✅ MNN INT8量化成功!")
+                print(f"   量化耗时: {quant_time:.2f}秒")
+                print(f"   模型大小: {file_size:.1f}MB (原始 {original_size:.1f}MB, 压缩 {compression:.1f}%)")
+                json_path = int8_mnn_path + ".json"
+                if os.path.exists(json_path):
+                    os.remove(json_path)
+                return True
+
+            if result.stdout:
+                print(result.stdout.strip())
+            if result.stderr:
+                print(result.stderr.strip())
+            return False
+
+        print("❌ 量化失败: 未找到quantized.out或MNNQuantTool")
+        return False
+
+    except subprocess.TimeoutExpired:
+        print("❌ 量化超时")
+        return False
+    except Exception as e:
+        print(f"❌ 量化失败: {e}")
+        return False
+    finally:
+        if config_path and os.path.exists(config_path):
+            os.remove(config_path)
+        if temp_dir and os.path.exists(temp_dir):
+            shutil.rmtree(temp_dir, ignore_errors=True)
+
 def main():
-    parser = argparse.ArgumentParser(description="模型转换工具: PyTorch -> ONNX -> TensorFlow Lite/TensorRT/NCNN")
+    parser = argparse.ArgumentParser(description="模型转换工具: PyTorch -> ONNX -> TensorFlow Lite/TensorRT/NCNN/MNN")
     parser.add_argument("--pytorch", "-p", required=True, help="输入PyTorch模型路径 (yolov8*.pt)")
     parser.add_argument("--onnx", action="store_true", help="生成ONNX模型")
     parser.add_argument("--tflite", "-t", action="store_true", help="生成TensorFlow Lite模型")
@@ -689,6 +850,8 @@ def main():
     parser.add_argument("--tensorrt-int8", action="store_true", help="生成TensorRT INT8引擎")
     parser.add_argument("--ncnn", "-n", action="store_true", help="生成NCNN模型")
     parser.add_argument("--ncnn-int8", action="store_true", help="生成NCNN INT8量化模型")
+    parser.add_argument("--mnn", action="store_true", help="生成MNN模型")
+    parser.add_argument("--mnn-int8", action="store_true", help="生成MNN INT8量化模型")
     parser.add_argument("--img-size", type=int, default=640, help="图像大小 (默认: 640)")
     parser.add_argument("--calibration-dataset", "-c", help="INT8量化校准数据集路径（支持：单个图片文件、图片目录、imagelist.txt文件）")
     
@@ -700,7 +863,8 @@ def main():
     
     # 检查INT8模式是否提供校准数据集
     if (args.tensorrt_int8 and not args.calibration_dataset) or \
-       (args.ncnn_int8 and not args.calibration_dataset):
+       (args.ncnn_int8 and not args.calibration_dataset) or \
+       (args.mnn_int8 and not args.calibration_dataset):
         print("❌ 错误: INT8量化需要校准数据集")
         print("请使用 --calibration-dataset 参数指定校准数据集路径（图片文件或目录）")
         return 1
@@ -714,6 +878,8 @@ def main():
     if args.tensorrt_int8: print(f"输出TensorRT INT8: {base_name}_int8.trt")
     if args.ncnn: print(f"输出NCNN: {base_name}.param/.bin")
     if args.ncnn_int8: print(f"输出NCNN INT8: {base_name}-int8.param/.bin")
+    if args.mnn: print(f"输出MNN: {base_name}.mnn")
+    if args.mnn_int8: print(f"输出MNN INT8: {base_name}_int8.mnn")
     
     
     # 步骤1: PyTorch -> ONNX
@@ -777,10 +943,31 @@ def main():
         else:
             print(f"   ❌ NCNN INT8 量化失败")
             return 1
+
+    # 步骤6: ONNX -> MNN
+    mnn_path = None
+    if args.mnn or args.mnn_int8:
+        print(f"\n🔄 步骤6: 转换 ONNX -> MNN")
+        mnn_path = f"{base_name}.mnn"
+        if convert_onnx_to_mnn(onnx_path, mnn_path):
+            print(f"   ✅ MNN: {mnn_path}")
+        else:
+            print(f"   ❌ MNN 生成失败")
+            return 1
+
+    # 步骤7: MNN INT8 量化
+    if args.mnn_int8:
+        print(f"\n🔄 步骤7: MNN INT8 量化")
+        int8_mnn_path = f"{base_name}_int8.mnn"
+        if quantize_mnn_to_int8(mnn_path, int8_mnn_path, args.calibration_dataset, args.img_size):
+            print(f"   ✅ MNN INT8: {int8_mnn_path}")
+        else:
+            print(f"   ❌ MNN INT8 量化失败")
+            return 1
     
     # 检查是否指定了任何输出格式
-    if not args.onnx and not args.tflite and not args.tensorrt_fp32 and not args.tensorrt_fp16 and not args.tensorrt_int8 and not args.ncnn and not args.ncnn_int8:
-        print("\n❌ 错误: 请指定输出格式: --onnx, --tflite, --tensorrt-fp32, --tensorrt-fp16, --tensorrt-int8, --ncnn, --ncnn-int8")
+    if not args.onnx and not args.tflite and not args.tensorrt_fp32 and not args.tensorrt_fp16 and not args.tensorrt_int8 and not args.ncnn and not args.ncnn_int8 and not args.mnn and not args.mnn_int8:
+        print("\n❌ 错误: 请指定输出格式: --onnx, --tflite, --tensorrt-fp32, --tensorrt-fp16, --tensorrt-int8, --ncnn, --ncnn-int8, --mnn, --mnn-int8")
         return 1
     
     print("\n🎉 转换完成!")

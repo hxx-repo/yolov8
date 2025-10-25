@@ -20,6 +20,9 @@ tf_keras==2.16.0
 # TensorRT inference support
 pycuda==2025.1.1
 
+# MNN inference support
+MNN==3.2.5
+
 # Model conversion tools (required for format conversion)
 onnxslim==0.1.34
 sng4onnx==1.0.4  

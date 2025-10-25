@@ -1,6 +1,6 @@
 # YOLOv8 推理项目
 
-演示完整的深度学习模型转换和性能优化流程：**PyTorch → ONNX → TensorRT**/**NCNN**
+演示完整的深度学习模型转换和性能优化流程：**PyTorch → ONNX → TensorRT / MNN / NCNN**
 
 ## 📊 性能结果
 
@@ -8,37 +8,43 @@
 
 ```
 🏆 === 性能对比结果 ===
-TensorRT (FP16)      : 0.0089秒 ( 112.4 FPS) 🥇 [最快] - 25MB
-TensorRT (FP32)      : 0.0095秒 ( 105.3 FPS) [1.1x slower] 🥈 [最快] - 50MB
-TensorRT (INT8)      : 0.0098秒 ( 102.0 FPS) [1.1x slower] 🥉 [最快] - 12.5MB
-PyTorch (GPU)        : 0.0154秒 ( 64.9 FPS) [1.7x slower] [官方框架] - 156MB
-ONNX (CPU)           : 0.0387秒 ( 25.8 FPS) [4.3x slower] [最快CPU] - 50MB
-NCNN                 : 0.1245秒 ( 8.0 FPS) [14.0x slower] [移动优化] - 50MB
-NCNN (INT8)          : 0.1289秒 ( 7.8 FPS) [14.5x slower] [移动优化] - 25MB
-TensorFlow Lite      : 0.2156秒 ( 4.6 FPS) [24.2x slower] [跨平台] - 50MB
+TensorRT (GPU/FP16)        : 0.0089秒 ( 112.4 FPS) 🥇 [最快] - 25MB
+TensorRT (GPU/FP32)        : 0.0095秒 ( 105.3 FPS) [1.1x slower] 🥈 [最快] - 50MB
+TensorRT (GPU/INT8)        : 0.0098秒 ( 102.0 FPS) [1.1x slower] 🥉 [最快] - 12.5MB
+PyTorch (GPU/FP32)         : 0.0154秒 ( 64.9 FPS) [1.7x slower] [官方框架] - 156MB
+ONNX (CPU/FP32)            : 0.0387秒 ( 25.8 FPS) [4.3x slower] [最快CPU] - 50MB
+NCNN (CPU/FP32)            : 0.1245秒 ( 8.0 FPS) [14.0x slower] [移动优化] - 50MB
+NCNN (CPU/INT8)            : 0.1289秒 ( 7.8 FPS) [14.5x slower] [移动优化] - 25MB
+MNN (CPU/FP32)             : 0.1362秒 ( 7.3 FPS) [15.3x slower] [端侧部署] - 50MB
+MNN (CPU/INT8)             : 0.1418秒 ( 7.1 FPS) [15.9x slower] [端侧部署] - 25MB
+TensorFlow Lite (CPU/FP32) : 0.2156秒 ( 4.6 FPS) [24.2x slower] [跨平台] - 50MB
 ```
 
 **精度模式说明**：
 
-- **PyTorch (GPU)**：官方实现，最高精度基准 (person: 0.97, bus: 0.96, dog: 0.92)
+- **PyTorch (FP32)**：官方实现，最高精度基准 (person: 0.97, bus: 0.96, dog: 0.92)
 - **TensorRT (FP32)**：GPU加速，完美精度 (person: 0.97, bus: 0.96, dog: 0.92)
 - **TensorRT (FP16)**：GPU加速，混合精度，完美精度 (person: 0.97, bus: 0.96, dog: 0.92)
-- **ONNX Runtime (CPU)**：CPU优化，无GPU依赖，完美精度 (person: 0.97, bus: 0.96, dog: 0.92)
-- **TensorFlow Lite**：跨平台框架，移动端友好，完美精度 (person: 0.97, bus: 0.96, dog: 0.92)
-- **NCNN**：CPU专用，移动端优化，完美精度 (person: 0.97, bus: 0.96, dog: 0.92)
+- **ONNX Runtime (FP32)**：CPU优化，无GPU依赖，完美精度 (person: 0.97, bus: 0.96, dog: 0.92)
+- **TensorFlow Lite (FP32)**：跨平台框架，移动端友好，完美精度 (person: 0.97, bus: 0.96, dog: 0.92)
+- **NCNN (FP32)**：CPU专用，移动端优化，完美精度 (person: 0.97, bus: 0.96, dog: 0.92)
 - **TensorRT (INT8)**：GPU加速，量化精度轻微损失 (person: 0.96, bus: 0.95, dog: 0.91)
 - **NCNN (INT8)**：CPU专用，移动端优化，量化精度轻微损失 (person: 0.96, bus: 0.95, dog: 0.91)
+- **MNN (FP32)**：端侧推理框架，完美精度 (person: 0.97, bus: 0.96, dog: 0.92)
+- **MNN (INT8)**：端侧量化部署，量化精度轻微损失 (person: 0.96, bus: 0.95, dog: 0.91)
 
-| 框架                | 主要检测对象        | 精度状态               |
-| ------------------- | ------------------- | ---------------------- |
-| **PyTorch (GPU)**   | person/bus/dog      | ✅ 最高精度基准         |
-| **TensorRT (FP32)** | person/bus/dog      | ✅ 与PyTorch一致        |
-| **TensorRT (FP16)** | person/bus/dog      | ✅ 与PyTorch一致        |
-| **ONNX Runtime**    | person/bus/dog      | ✅ 与PyTorch一致        |
-| **TensorFlow Lite** | person/bus/dog      | ✅ 完全一致             |
-| **NCNN**            | person/bus/dog      | ✅ 完全一致             |
-| **TensorRT (INT8)** | person/bus/dog      | ✅ 量化轻微精度损失1-2% |
-| **NCNN (INT8)**     | person/bus/dog      | ✅ 量化精度轻微损失1-2% |
+| 框架                       | 主要检测对象   | 精度状态               |
+| -------------------------- | -------------- | ---------------------- |
+| **PyTorch (FP32)**         | person/bus/dog | ✅ 最高精度基准         |
+| **TensorRT (FP32)**        | person/bus/dog | ✅ 与PyTorch一致        |
+| **TensorRT (FP16)**        | person/bus/dog | ✅ 与PyTorch一致        |
+| **ONNX Runtime (FP32)**    | person/bus/dog | ✅ 与PyTorch一致        |
+| **TensorFlow Lite (FP32)** | person/bus/dog | ✅ 完全一致             |
+| **NCNN (FP32)**            | person/bus/dog | ✅ 完全一致             |
+| **TensorRT (INT8)**        | person/bus/dog | ✅ 量化轻微精度损失1-2% |
+| **NCNN (INT8)**            | person/bus/dog | ✅ 量化精度轻微损失1-2% |
+| **MNN (FP32)**             | person/bus/dog | ✅ 与PyTorch一致        |
+| **MNN (INT8)**             | person/bus/dog | ✅ 量化精度轻微损失1-2% |
 
 ## 🛠️ 环境配置
 
@@ -61,6 +67,12 @@ TensorRT的依赖顺序应该是：
 1. protobuf依赖检查 - 基础依赖，NCNN工具需要这个库才能运行
 2. NCNN库路径检查 - 运行时库路径，工具需要这些.so文件
 3. NCNN工具检查 - 最后检查工具是否可执行
+
+正确的MNN依赖顺序：
+1. MNN Python包 - 推理与模型检查
+2. MNN转换工具 - MNNConvert（编译/安装）
+3. quantized.out / MNNQuantTool - INT8量化工具（编译/安装）
+4. MNN库路径检查 - 运行时需要包含 libMNN.so
 ```
 
 ### 安装步骤
@@ -146,7 +158,28 @@ echo $LD_LIBRARY_PATH
 echo $PATH
 =========================================================================================
 
-# 5. 验证环境
+# 5. 配置MNN工具链 - MNNConvert / quantized.out
+cd ~/work/depend_config/mnn
+# 5.1 从源码编译工具（预编译包不含 MNNConvert / quantized.out）
+git clone https://github.com/alibaba/MNN.git
+cd MNN
+git checkout tags/3.2.5
+mkdir -p build && cd build
+cmake .. -DMNN_BUILD_CONVERTER=true -DMNN_BUILD_QUANTOOLS=ON
+make -j$(nproc)
+# 5.2 导出可执行文件与运行库
+mkdir -p ~/work/depend_config/mnn/bin
+ln -sf ~/work/depend_config/mnn/MNN/build/MNNConvert ~/work/depend_config/mnn/bin/MNNConvert
+ln -sf ~/work/depend_config/mnn/MNN/build/quantized.out ~/work/depend_config/mnn/bin/quantized.out
+export PATH=~/work/depend_config/mnn/bin:$PATH
+mkdir -p ~/work/depend_config/mnn/lib
+ln -sf ~/work/depend_config/mnn/MNN/build/libMNN.so ~/work/depend_config/mnn/lib/libMNN.so
+export LD_LIBRARY_PATH=~/work/depend_config/mnn/lib:$LD_LIBRARY_PATH
+# 验证环境变量
+echo $PATH
+echo $LD_LIBRARY_PATH
+
+# 6. 验证环境
 cd ~/work/yolov8/01_python
 python 01_check_deps.py
 ```
@@ -199,6 +232,12 @@ python 02_convert_model.py --pytorch ../model/yolov8l.pt --ncnn
 # 只要NCNN INT8量化 (需要校准数据集：单张图片或图片目录或图片列表文件)
 python 02_convert_model.py --pytorch ../model/yolov8l.pt --ncnn-int8 --calibration-dataset ../input/bus.jpg
 
+# 只要MNN
+python 02_convert_model.py --pytorch ../model/yolov8l.pt --mnn
+
+# 只要MNN INT8量化 (需要校准数据集：单张图片或图片目录或图片列表文件，MNN这里，用一张不够，得用dataset.txt，不然检测不到框)
+python 02_convert_model.py --pytorch ../model/yolov8l.pt --mnn-int8 --calibration-dataset ../input/bus.jpg
+
 # 🔧 使用图片列表文件
 # 创建图片列表文件
 cat > ../input/dataset.txt << 'EOF'
@@ -209,7 +248,7 @@ cat > ../input/dataset.txt << 'EOF'
 EOF
 
 # 要所有格式
-python 02_convert_model.py --pytorch ../model/yolov8l.pt --onnx --tflite --tensorrt-fp32 --tensorrt-fp16 --tensorrt-int8 --ncnn --ncnn-int8 --calibration-dataset ../input/dataset.txt
+python 02_convert_model.py --pytorch ../model/yolov8l.pt --onnx --tflite --tensorrt-fp32 --tensorrt-fp16 --tensorrt-int8 --ncnn --ncnn-int8 --mnn --mnn-int8 --calibration-dataset ../input/dataset.txt
 ```
 
 **校准数据集说明**：
@@ -272,6 +311,16 @@ python 03_benchmark_all.py \
     --ncnn-int8 ../model/yolov8l-int8.param \
     --image ../input/bus.jpg
 
+# 测试单独的MNN
+python 03_benchmark_all.py \
+    --mnn ../model/yolov8l.mnn \
+    --image ../input/bus.jpg
+
+# 测试单独的MNN INT8量化
+python 03_benchmark_all.py \
+    --mnn-int8 ../model/yolov8l_int8.mnn \
+    --image ../input/bus.jpg
+
 # 完整多后端性能对比 (一次运行所有后端)
 python 03_benchmark_all.py \
     --onnx ../model/yolov8l.onnx \
@@ -281,6 +330,8 @@ python 03_benchmark_all.py \
     --tensorrt-int8 ../model/yolov8l_int8.trt \
     --ncnn ../model/yolov8l.param \
     --ncnn-int8 ../model/yolov8l-int8.param \
+    --mnn ../model/yolov8l.mnn \
+    --mnn-int8 ../model/yolov8l_int8.mnn \
     --image ../input/bus.jpg
 ```
 
@@ -355,6 +406,8 @@ yolov8/
 │   ├── yolov8l.bin                  # NCNN权重参数文件 (FP32)
 │   ├── yolov8l-int8.param           # NCNN网络结构文件 (INT8)
 │   ├── yolov8l-int8.bin             # NCNN权重参数文件 (INT8)
+│   ├── yolov8l.mnn                  # MNN模型 (FP32)
+│   ├── yolov8l_int8.mnn             # MNN模型 (INT8)
 │   ├── calibration.cache            # INT8校准缓存
 │   └── download.sh                  # 模型下载脚本
 ├── input/
@@ -367,6 +420,7 @@ yolov8/
     ├── bus_tflite_result.jpg        # TFLite检测结果
     ├── bus_tensorrt_*_result.jpg    # TensorRT检测结果
     ├── bus_ncnn_*_result.jpg        # NCNN检测结果
+    ├── bus_mnn_*_result.jpg         # MNN检测结果
     └── bus_rknn_result.jpg          # RKNN检测结果
 ```
 

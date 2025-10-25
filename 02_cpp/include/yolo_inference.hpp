@@ -75,7 +75,9 @@ public:
         TENSORRT_FP16,    
         TENSORRT_INT8,    
         NCNN,             
-        NCNN_INT8_QUANT   
+        NCNN_INT8_QUANT,
+        MNN,
+        MNN_INT8
     };
     
     static std::unique_ptr<InferenceBackend> CreateBackend(BackendType backend_type, const std::string& model_path);

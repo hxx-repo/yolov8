@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-03. 多后端性能测试：ONNX、TensorFlow Lite、TensorRT、NCNN全面对比
+03. 多后端性能测试：ONNX、TensorFlow Lite、TensorRT、NCNN、MNN全面对比
 第三步执行：对比所有推理后端的性能表现
 运行前确保: 01_check_deps.py 和 02_convert_model.py 成功完成
 """
@@ -657,6 +657,152 @@ class NCNNBackend(InferenceBackend):
             # NCNN网络会自动管理内存
             self.net = None
 
+class MNNBackend(InferenceBackend):
+    """MNN后端"""
+
+    def load_model(self):
+        try:
+            import MNN
+
+            print(f"加载MNN模型: {self.model_path}")
+
+            if not os.path.exists(self.model_path):
+                raise FileNotFoundError(f"模型文件不存在: {self.model_path}")
+
+            self.MNN = MNN
+            self.interpreter = MNN.Interpreter(self.model_path)
+            self.session = self.interpreter.createSession()
+            def _format_dtype(dtype):
+                mapping = {
+                    getattr(MNN, "Halide_Type_Float", None): "float32",
+                    getattr(MNN, "Halide_Type_Double", None): "float64",
+                    getattr(MNN, "Halide_Type_Int", None): "int32",
+                    getattr(MNN, "Halide_Type_Int64", None): "int64",
+                    getattr(MNN, "Halide_Type_Uint8", None): "uint8",
+                    getattr(MNN, "Halide_Type_Int8", None): "int8",
+                }
+                for key, name in mapping.items():
+                    if key is not None and dtype is key:
+                        return name
+                return str(dtype)
+
+            inputs_map = self.interpreter.getSessionInputAll(self.session)
+            input_entry = next(iter(inputs_map.items()))
+            self.input_name = input_entry[0]
+            self.input_tensor = input_entry[1]
+
+            self.input_shape = tuple(self.input_tensor.getShape())
+            self.input_dtype = self.input_tensor.getDataType()
+            self.input_dimension = self.input_tensor.getDimensionType()
+            self.input_dtype_name = _format_dtype(self.input_dtype)
+
+            self.output_tensors = []
+            self.output_dimensions = []
+            self.output_dtype_names = []
+            outputs_map = self.interpreter.getSessionOutputAll(self.session)
+            for name, tensor in outputs_map.items():
+                self.output_names.append(name)
+                self.output_tensors.append(tensor)
+                
+                self.output_shapes.append(tuple(tensor.getShape()))  
+                self.output_dtypes.append(tensor.getDataType())
+                self.output_dimensions.append(tensor.getDimensionType())
+                self.output_dtype_names.append(_format_dtype(tensor.getDataType()))
+
+            if self.output_shapes: # MNN 的输出 map 返回次序不固定，我们按特征图大小（shape 的最后一维）降序排列，这样输出顺序固定成 80×80、40×40、20×20
+                order = sorted(
+                    range(len(self.output_shapes)),
+                    key=lambda idx: self.output_shapes[idx][-1] if len(self.output_shapes[idx]) >= 3 else 0,
+                    reverse=True
+                )
+                self.output_names = [self.output_names[i] for i in order]
+                self.output_tensors = [self.output_tensors[i] for i in order]
+                self.output_shapes = [self.output_shapes[i] for i in order]
+                self.output_dtypes = [self.output_dtypes[i] for i in order]
+                self.output_dimensions = [self.output_dimensions[i] for i in order]
+                self.output_dtype_names = [self.output_dtype_names[i] for i in order]
+
+            print(f"✅ MNN模型加载成功")
+            print(f"   输入名称: {self.input_name}")
+            print(f"   输入形状: {self.input_shape}")
+            print(f"   输入数据类型: {self.input_dtype_name}")
+            print(f"   输出数量: {len(self.output_names)}")
+            for idx, (name, shape, dtype_name) in enumerate(zip(self.output_names, self.output_shapes, self.output_dtype_names), start=1):
+                print(f"   输出{idx}: {name}, {shape}, {dtype_name}")
+            return True
+
+        except Exception as e:
+            print(f"❌ MNN模型加载失败: {e}")
+            return False
+
+    def preprocess(self, image_path):
+        """MNN预处理 (CHW格式) - YOLOv8标准化"""
+        img = cv2.imread(str(image_path))
+        if img is None:
+            raise ValueError(f"无法读取图像: {image_path}")
+        
+        # LetterBox缩放
+        processed_img, scale, pad = self._letterbox_opencv(img, new_shape=(640, 640))
+        
+        # BGR -> RGB
+        rgb_img = cv2.cvtColor(processed_img, cv2.COLOR_BGR2RGB)
+        
+        # 归一化 [0,255] -> [0,1] (YOLOv8标准化)
+        normalized_img = rgb_img.astype(np.float32) / 255.0
+        
+        # HWC -> CHW (MNN需要CHW格式)
+        input_tensor = np.transpose(normalized_img, (2, 0, 1))
+        input_tensor = np.expand_dims(input_tensor, axis=0)
+        
+        # 保存变换参数
+        self.scale = scale
+        self.pad = pad
+        
+        return input_tensor
+
+    def inference(self, input_data):
+        """MNN推理"""
+        try:
+            MNN = self.MNN
+            input_tensor = self.input_tensor
+
+            input_array = np.ascontiguousarray(input_data.astype(np.float32))
+            tmp_input = MNN.Tensor(self.input_shape, self.input_dtype, input_array, self.input_dimension)
+            input_tensor.copyFrom(tmp_input)
+
+            self.interpreter.runSession(self.session)
+
+            outputs = []
+            for tensor, shape, dtype, dim_type in zip(
+                self.output_tensors, self.output_shapes, self.output_dtypes, self.output_dimensions
+            ):
+                host_tensor = MNN.Tensor(shape, dtype, dim_type)
+                tensor.copyToHostTensor(host_tensor)
+                output_data = np.array(host_tensor.getData(), dtype=np.float32)
+                outputs.append(output_data.reshape(shape))
+
+            return outputs
+
+        except Exception as e:
+            raise RuntimeError(f"MNN推理失败: {e}")
+
+    def postprocess(self, outputs, conf_threshold=0.25, iou_threshold=0.45, format_type="NCHW", strides=[8, 16, 32]):
+        """MNN后处理：解析检测结果并应用NMS"""
+        return self._apply_nms(outputs, self.scale, self.pad, conf_threshold, iou_threshold, format_type, strides)
+
+    def cleanup(self):
+        """MNN清理资源"""
+        if hasattr(self, 'interpreter') and self.interpreter is not None:
+            self.interpreter = None
+        if hasattr(self, 'session') and self.session is not None:
+            self.session = None
+        if hasattr(self, 'input_tensor') and self.input_tensor is not None:
+            self.input_tensor = None
+        if hasattr(self, 'output_tensors') and self.output_tensors is not None:
+            self.output_tensors = []
+        if hasattr(self, 'MNN') and self.MNN is not None:
+            self.MNN = None
+
 def get_class_color(class_id):
     """根据类别ID获取颜色"""
     import colorsys
@@ -791,6 +937,8 @@ def main():
     parser.add_argument("--tensorrt-int8", help="TensorRT INT8引擎路径")
     parser.add_argument("--ncnn", help="NCNN模型路径 (可以是.param文件或目录)")
     parser.add_argument("--ncnn-int8", help="NCNN INT8量化模型路径 (可以是.param文件或目录)")
+    parser.add_argument("--mnn", help="MNN模型路径 (.mnn)")
+    parser.add_argument("--mnn-int8", help="MNN INT8量化模型路径 (.mnn)")
     parser.add_argument("--image", "-i", required=True, help="输入图像路径")
     parser.add_argument("--runs", type=int, default=20, help="测试次数 (默认: 20)")
     
@@ -850,6 +998,21 @@ def main():
         if ncnn_path and os.path.exists(ncnn_path):
             print(f"\n{emoji} === {name} 测试 ===")
             backend = NCNNBackend(ncnn_path)
+            avg_time, detections = benchmark_model(backend, args.image, args.runs)
+            if avg_time is not None:
+                results[name] = avg_time
+                all_detections[name] = detections
+
+    # 测试MNN各模式
+    mnn_configs = [
+        (args.mnn, "MNN", "🟣"),
+        (args.mnn_int8, "MNN (INT8)", "🟤")
+    ]
+
+    for mnn_path, name, emoji in mnn_configs:
+        if mnn_path and os.path.exists(mnn_path):
+            print(f"\n{emoji} === {name} 测试 ===")
+            backend = MNNBackend(mnn_path)
             avg_time, detections = benchmark_model(backend, args.image, args.runs)
             if avg_time is not None:
                 results[name] = avg_time
